@@ -86,11 +86,15 @@ export interface EngineOptions {
   /** Minimum number of most-recent entries kept unmerged at the tail. Default: 4. */
   keepRecentRaw?: number;
   /** Custom summarizer (Anthropic, OpenAI-compatible, or local extractive default). */
+  /** Max UTF-8 bytes per chunk when auto-splitting huge single messages. */
+  chunkBytes?: number;
   summarizer?: Summarizer;
 }
 
 export interface AppendResult {
   message: LogMessage;
+  /** Number of chunks stored (1 for normal messages, >1 if auto-chunked). */
+  chunksCreated: number;
   batchMerged: boolean;
   mergedPairs: number;
   prefixStable: boolean;

@@ -24,6 +24,36 @@ function byteLen(s: string): number {
   return Buffer.byteLength(s, "utf8");
 }
 
+function splitIntoUtf8Chunks(text: string, maxChunkBytes: number): string[] {
+  if (byteLen(text) <= maxChunkBytes) return [text];
+  const chunks: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    let lo = cursor + 1;
+    let hi = Math.min(text.length, cursor + maxChunkBytes);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (byteLen(text.slice(cursor, mid)) <= maxChunkBytes) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    let end = lo;
+    if (end < text.length) {
+      const windowStart = Math.max(cursor + Math.floor((end - cursor) * 0.7), cursor + 1);
+      const nl = text.lastIndexOf("\n", end);
+      const sp = text.lastIndexOf(" ", end);
+      if (nl >= windowStart) end = nl + 1;
+      else if (sp >= windowStart) end = sp + 1;
+    }
+    chunks.push(text.slice(cursor, end));
+    cursor = end;
+  }
+  return chunks;
+}
+
+
 /**
  * InfiniteContextEngine
  *
@@ -38,12 +68,14 @@ export class InfiniteContextEngine {
   private readonly targetViewBytes: number;
   private readonly maxSummaryBytes: number;
   private readonly keepRecentRaw: number;
+  private readonly chunkBytes: number;
 
   constructor(options: EngineOptions = {}) {
     this.maxViewBytes = options.maxViewBytes ?? 128 * 1024;
     this.targetViewBytes = options.targetViewBytes ?? Math.floor(this.maxViewBytes / 2);
     this.maxSummaryBytes = options.maxSummaryBytes ?? 512;
     this.keepRecentRaw = Math.max(1, options.keepRecentRaw ?? 4);
+    this.chunkBytes = Math.max(this.maxSummaryBytes * 2, options.chunkBytes ?? Math.min(16 * 1024, Math.floor(this.targetViewBytes / 2)));
 
     if (this.targetViewBytes >= this.maxViewBytes) {
       throw new Error("targetViewBytes must be strictly less than maxViewBytes");
@@ -55,10 +87,49 @@ export class InfiniteContextEngine {
 
   /**
    * Append a new message to the immutable log and add it to the bottom of the view.
-   * Existing top lines stay byte-for-byte untouched unless viewBytes > maxViewBytes,
-   * in which case a single sawtooth batch merge shrinks the view back to targetViewBytes.
+   * Oversized single messages (> chunkBytes) are automatically split into smaller chunks
+   * and fed through the compression pipeline so the view stays bounded while preserving
+   * a summary map of the entire message and keeping recall chunks small.
    */
   async append(
+    role: MessageRole,
+    content: string,
+    meta?: Record<string, unknown>
+  ): Promise<AppendResult> {
+    if (byteLen(content) > this.chunkBytes) {
+      const parts = splitIntoUtf8Chunks(content, this.chunkBytes);
+      const groupId = `chunked-${this.store.getMessageCount()}`;
+      let lastRes: AppendResult | undefined;
+      let anyBatchMerged = false;
+      let totalMergedPairs = 0;
+
+      for (let i = 0; i < parts.length; i++) {
+        const header = `[part ${i + 1}/${parts.length} of ${groupId}] `;
+        const res = await this.appendSingle(role, header + parts[i]!, {
+          ...meta,
+          groupId,
+          chunkIndex: i + 1,
+          totalChunks: parts.length,
+        });
+        if (res.batchMerged) anyBatchMerged = true;
+        totalMergedPairs += res.mergedPairs;
+        lastRes = res;
+      }
+
+      return {
+        message: lastRes!.message,
+        chunksCreated: parts.length,
+        batchMerged: anyBatchMerged,
+        mergedPairs: totalMergedPairs,
+        prefixStable: !anyBatchMerged,
+        stats: this.stats(),
+      };
+    }
+
+    return this.appendSingle(role, content, meta);
+  }
+
+  private async appendSingle(
     role: MessageRole,
     content: string,
     meta?: Record<string, unknown>
@@ -76,30 +147,13 @@ export class InfiniteContextEngine {
 
     const state = this.store.getViewState();
     const text = `[${role}] ${content}`;
-    const rawBytes = byteLen(`${id}| ${text}\n`);
-    const maxSingleRawBytes = Math.max(this.maxSummaryBytes * 2, Math.floor(this.targetViewBytes * 0.75));
-    let rawEntry: ViewEntry;
-    if (rawBytes > maxSingleRawBytes) {
-      // Oversized single message: full content stays verbatim in log.jsonl;
-      // active view gets a bounded leaf summary card so viewBytes can never overflow maxViewBytes.
-      const leaf = await this.ensureLeafNode(id, true);
-      rawEntry = {
-        kind: "summary",
-        id: leaf.id,
-        span: 1,
-        text: `[oversized ${Math.ceil(rawBytes / 1024)} KB — use context_expand(${id}, 1) or context_search] ${leaf.summary}`,
-        bytes: 0,
-      };
-      rawEntry.bytes = byteLen(`${rawEntry.id}+1| ${rawEntry.text}\n`);
-    } else {
-      rawEntry = {
-        kind: "raw",
-        id,
-        span: 1,
-        text,
-        bytes: rawBytes,
-      };
-    }
+    const rawEntry: ViewEntry = {
+      kind: "raw",
+      id,
+      span: 1,
+      text,
+      bytes: byteLen(`${id}| ${text}\n`),
+    };
 
     const entries = [...state.entries, rawEntry];
     let batchMerged = false;
@@ -124,6 +178,7 @@ export class InfiniteContextEngine {
 
     return {
       message,
+      chunksCreated: 1,
       batchMerged,
       mergedPairs,
       prefixStable,

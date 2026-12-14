@@ -11,7 +11,8 @@ Instead of dropping old messages (sliding window) or re-summarizing your whole c
 1. **Append-only disk log (`log.jsonl`)** — Every message is stored verbatim forever. Nothing is ever truncated or overwritten.
 2. **Bounded, prefix-stable prompt view (`64 KB – 128 KB`)** — New messages append at the bottom while older lines remain byte-for-byte frozen at the top, keeping LLM prompt cache hit rates above 99%.
 3. **Sawtooth batch compression (`128 KB → 64 KB`)** — Only when the active view crosses `maxViewBytes` (default `128 KB`) does a single batch pass merge adjacent old entries into `≤ 512 B` hierarchical summary nodes (`id+span | summary`) down to `targetViewBytes` (`64 KB`).
-4. **Exact recall (`expand` + `search`)** — The agent can step down any `id+span` tree node or run full-text/regex search directly over `log.jsonl` to pull back exact original messages on demand.
+4. **Auto-chunking for huge pastes** — Oversized single messages (e.g., a 200 KB report or log) are automatically split into small chunks (`≤ 16 KB`) and fed through the compression pipeline, giving the AI a bounded summary map of the entire message while keeping recalled chunks small.
+5. **Exact recall (`expand` + `search`)** — The agent can step down any `id+span` tree node or run full-text/regex search directly over `log.jsonl` to pull back exact original messages on demand.
 
 ```text
 Active view size

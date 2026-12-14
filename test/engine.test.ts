@@ -109,20 +109,26 @@ describe("InfiniteContextEngine", () => {
     assert.equal(multiHit[0]?.id, 1);
   });
 
-  it("keeps view under ceiling even when a single huge message exceeds maxViewBytes", async () => {
+  it("auto-chunks a huge single message, compresses earlier chunks, and recalls only the matching chunk", async () => {
     const engine = new InfiniteContextEngine({
       maxViewBytes: 4096,
       targetViewBytes: 2048,
       maxSummaryBytes: 200,
+      chunkBytes: 1024,
     });
-    const huge = "LOG_LINE ".repeat(3000) + "BURIED_ERROR_9911 " + "TAIL ".repeat(500);
-    await engine.append("user", huge);
+    const huge = "REPORT_SECTION_A ".repeat(400) + "BURIED_ERROR_9911_ON_LINE_42 " + "REPORT_SECTION_B ".repeat(400);
+    const res = await engine.append("user", huge);
 
+    assert.ok(res.chunksCreated >= 10, `Expected >=10 chunks, got ${res.chunksCreated}`);
     assert.ok(engine.stats().viewBytes <= 4096, `Expected view <= 4096, got ${engine.stats().viewBytes}`);
-    assert.equal(engine.getMessage(0)?.content, huge);
-    const hits = engine.search("BURIED_ERROR_9911");
+    assert.ok(engine.stats().batchMerges >= 1, "Expected earlier chunks to batch-compress");
+
+    const hits = engine.search("BURIED_ERROR_9911_ON_LINE_42");
     assert.equal(hits.length, 1);
-    assert.equal(hits[0]?.id, 0);
+    const chunk = engine.expand(hits[0]!.id, 1);
+    assert.equal(chunk.level, "messages");
+    assert.ok(chunk.messages?.[0]?.content.includes("BURIED_ERROR_9911_ON_LINE_42"));
+    assert.ok(Buffer.byteLength(chunk.messages![0]!.content, "utf8") <= 1200);
   });
 });
 
