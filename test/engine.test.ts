@@ -102,6 +102,11 @@ describe("InfiniteContextEngine", () => {
       messages: Array<{ content: string }>;
     };
     assert.ok(zoomRes.messages[0]?.content.includes("9001"));
+
+    // Multi-word natural LLM queries (non-contiguous words)
+    const multiHit = engine.search("service alpha port 9001");
+    assert.ok(multiHit.length >= 1);
+    assert.equal(multiHit[0]?.id, 1);
   });
 });
 

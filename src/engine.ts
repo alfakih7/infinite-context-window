@@ -350,39 +350,74 @@ export class InfiniteContextEngine {
     const q = query.trim();
     if (!q) return [];
 
-    let matcher: (text: string) => number;
+    const all = this.store.getAllMessages();
+
     if (options?.regex) {
       const re = new RegExp(q, caseSensitive ? "" : "i");
-      matcher = (text) => {
-        const m = re.exec(text);
-        return m ? m.index : -1;
-      };
-    } else {
-      const needle = caseSensitive ? q : q.toLowerCase();
-      matcher = (text) => (caseSensitive ? text : text.toLowerCase()).indexOf(needle);
+      const hits: SearchHit[] = [];
+      for (let i = all.length - 1; i >= 0 && hits.length < limit; i--) {
+        const msg = all[i]!;
+        const m = re.exec(msg.content);
+        if (!m) continue;
+        const start = Math.max(0, m.index - 60);
+        const end = Math.min(msg.content.length, m.index + m[0].length + 100);
+        const snippet =
+          (start > 0 ? "..." : "") +
+          msg.content.slice(start, end).replace(/\s+/g, " ") +
+          (end < msg.content.length ? "..." : "");
+        hits.push({ id: msg.id, role: msg.role, timestamp: msg.timestamp, snippet, content: msg.content });
+      }
+      return hits;
     }
 
-    const hits: SearchHit[] = [];
-    const all = this.store.getAllMessages();
-    for (let i = all.length - 1; i >= 0 && hits.length < limit; i--) {
+    const norm = (s: string) => (caseSensitive ? s : s.toLowerCase());
+    const needle = norm(q);
+    const tokens = Array.from(
+      new Set(
+        needle
+          .split(/[^a-z0-9_.-]+/i)
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2)
+      )
+    );
+
+    const scored: Array<{ msg: LogMessage; score: number; idx: number }> = [];
+    for (let i = 0; i < all.length; i++) {
       const msg = all[i]!;
-      const idx = matcher(msg.content);
-      if (idx === -1) continue;
+      const hay = norm(msg.content);
+      const exactIdx = hay.indexOf(needle);
+      if (exactIdx !== -1) {
+        scored.push({ msg, score: 1000 + tokens.length * 10, idx: exactIdx });
+        continue;
+      }
+      if (tokens.length <= 1) continue;
+      let matched = 0;
+      let firstIdx = -1;
+      for (const tok of tokens) {
+        const pos = hay.indexOf(tok);
+        if (pos !== -1) {
+          matched++;
+          if (firstIdx === -1 || pos < firstIdx) firstIdx = pos;
+        }
+      }
+      // Require majority of query tokens (>= 2, or all if 2 tokens) so multi-word LLM queries hit accurately
+      const minRequired = tokens.length === 2 ? 2 : Math.max(2, Math.ceil(tokens.length * 0.6));
+      if (matched >= minRequired) {
+        scored.push({ msg, score: matched * 100 + (matched === tokens.length ? 50 : 0), idx: firstIdx });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score || b.msg.id - a.msg.id);
+
+    return scored.slice(0, limit).map(({ msg, idx }) => {
       const start = Math.max(0, idx - 60);
-      const end = Math.min(msg.content.length, idx + q.length + 100);
+      const end = Math.min(msg.content.length, idx + Math.max(q.length, 24) + 100);
       const snippet =
         (start > 0 ? "..." : "") +
         msg.content.slice(start, end).replace(/\s+/g, " ") +
         (end < msg.content.length ? "..." : "");
-      hits.push({
-        id: msg.id,
-        role: msg.role,
-        timestamp: msg.timestamp,
-        snippet,
-        content: msg.content,
-      });
-    }
-    return hits;
+      return { id: msg.id, role: msg.role, timestamp: msg.timestamp, snippet, content: msg.content };
+    });
   }
 
   getMessage(id: number): LogMessage | undefined {

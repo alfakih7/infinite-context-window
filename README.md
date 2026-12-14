@@ -107,15 +107,28 @@ icw stats
 
 ---
 
-## Benchmark
+## Benchmarks
 
-Measured locally via `npm run bench` (`128 KB → 64 KB` sawtooth, 50 random secret keys spread across the full log, deterministic extractive summarizer):
+Two separate evaluations — **engine systems metrics** and a **live LLM recall eval** — so each claim is backed by the right kind of test.
 
-| Messages | Raw Log | Active View (Peak) | Batch Merges | Byte-Exact Prefix Hit | Tokens Sent vs Naive | Needle Recall (ICW vs Sliding-128KB) | Search / Zoom Latency |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 500 | 85.5 KB | 87.8 KB (87.8 KB) | 0 | **100.00%** | ~1.0x (99.6% cached) | **50/50 (100%)** vs 50/50 (100%) | 0.03 ms / <0.01 ms |
-| 2,000 | 352.6 KB | 106.3 KB (128.0 KB) | 4 | **99.80%** | **-52.7%** (99.8% cached) | **50/50 (100%)** vs 18/50 (36%) | 0.10 ms / <0.01 ms |
-| 5,000 | 890.3 KB | 82.2 KB (128.0 KB) | 13 | **99.74%** | **-79.5%** (99.9% cached) | **50/50 (100%)** vs 7/50 (14%) | 0.24 ms / <0.01 ms |
+### 1. Live LLM Recall Eval (`npm run eval:llm`)
+
+Tested live with **Claude Haiku** over a 100-turn engineering conversation (`20.9 KB` raw, 10 specific facts planted across turns `#3..#75`, strict `10 KB` ceiling / `5 KB` target). The model receives natural-language questions with no secret keywords and chooses its own `context_search` / `context_zoom` queries:
+
+| Strategy | Context Sent | Batch Merges | Prefix Cache Stability | Correct Answers (10 Qs) | Avg Tool Calls |
+| --- | --- | --- | --- | --- | --- |
+| Sliding Window (10 KB tail) | 9.8 KB | — | — | **3 / 10 (30%)** | 0 |
+| **ICW (`<context_window>` + tools)** | **5.4 KB** | 3 (`maxSpan=64`) | **97.0%** | **10 / 10 (100%)** | 1.0 |
+
+### 2. Engine Systems Benchmark (`npm run bench`)
+
+Measures storage overhead, bounded view ceiling (`128 KB → 64 KB`), byte-exact prefix stability, cumulative token reduction vs sending full history, and disk search/zoom latency (local extractive summarizer):
+
+| Messages | Raw Log | Active View (Peak) | Batch Merges | Byte-Exact Prefix Hit | Tokens Sent vs Naive | Append / Search / Zoom |
+| --- | --- | --- | --- | --- | --- | --- |
+| 500 | 85.5 KB | 87.8 KB (87.8 KB) | 0 | **100.00%** | ~1.0x (99.6% cached) | 0.52 ms / 0.04 ms / <0.01 ms |
+| 2,000 | 352.6 KB | 106.3 KB (128.0 KB) | 4 | **99.80%** | **-52.7%** (99.8% cached) | 0.50 ms / 0.12 ms / <0.01 ms |
+| 5,000 | 890.3 KB | 82.2 KB (128.0 KB) | 13 | **99.74%** | **-79.5%** (99.9% cached) | 0.31 ms / 0.23 ms / <0.01 ms |
 
 ---
 
@@ -126,7 +139,7 @@ This is a real engineering trade-off, not magic — here is what you should know
 1. **Time-ordered merging gets coarse at very high spans:** Adjacent messages are merged chronologically, not by semantic topic. After thousands of turns, a `0+4096` node summarizes unrelated topics into 512 bytes, so the model cannot see fine details without calling `search()` or `zoom()`. That is why `context_search` is paired with `context_zoom`.
 2. **One prompt-cache miss per batch merge:** Keeping the prefix frozen gives >99% cache hits between merges, at the cost of a single cache invalidation whenever the view hits `128 KB` and compresses back to `64 KB`.
 3. **Default summarizer is extractive:** Out of the box (zero API keys required), `ExtractiveSummarizer` truncates and joins text deterministically. For production semantic summaries, configure `AnthropicSummarizer`, `OpenAISummarizer` (also works with OpenRouter / Ollama / vLLM), or `createCustomSummarizer(...)`.
-4. **Benchmark scope:** `npm run bench` validates storage, bounded view size, byte-exact prefix stability, latency, and exact keyword recall — it does not measure LLM reasoning accuracy over natural-language summaries.
+4. **Live eval scope:** `npm run eval:llm` tests factual recall via `context_search` / `context_zoom` over 100 turns (`10/10` vs `3/10` sliding window), not open-ended multi-document synthesis across thousands of turns.
 5. **Proxy streaming mode:** In `stream: true` requests, the proxy compresses outbound history to `<context_window>` and forwards the stream directly, but transparent multi-hop tool resolution (`context_search` / `context_zoom`) currently runs on non-streaming requests only.
 
 ---

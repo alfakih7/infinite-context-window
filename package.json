@@ -1,7 +1,7 @@
 {
   "name": "infinite-context-window",
   "version": "0.2.0",
-  "description": "Bounded-memory infinite context engine for AI agents — append-only log, prefix-stable sawtooth summary tree, exact zoom & search, TypeScript SDK, and drop-in OpenAI/Anthropic HTTP proxy.",
+  "description": "Bounded-memory infinite context engine for AI agents \u2014 append-only log, prefix-stable sawtooth summary tree, exact zoom & search, TypeScript SDK, and drop-in OpenAI/Anthropic HTTP proxy.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -33,7 +33,8 @@
     "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js",
     "demo": "npm run build && node dist/cli.js demo",
     "bench": "tsc -p tsconfig.test.json && node .test-dist/bench/benchmark.js",
-    "proxy": "npm run build && node dist/proxy/bin.js"
+    "proxy": "npm run build && node dist/proxy/bin.js",
+    "eval:llm": "tsc -p tsconfig.test.json && node .test-dist/bench/llm-eval.js"
   },
   "keywords": [
     "llm",

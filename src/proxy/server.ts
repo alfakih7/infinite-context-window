@@ -133,7 +133,8 @@ export class InfiniteContextProxy {
   private async handleOpenAIChat(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    rawBody: string
+    rawBody: string,
+    search = ""
   ): Promise<void> {
     const body = JSON.parse(rawBody) as {
       messages?: Array<{ role: string; content: unknown }>;
@@ -142,7 +143,7 @@ export class InfiniteContextProxy {
       [k: string]: unknown;
     };
 
-    const sessionId = String(req.headers["x-icw-session"] ?? "default");
+    const sessionId = String(req.headers["x-icw-session"] ?? req.headers["x-claude-code-session-id"] ?? "default");
     const session = this.getSession(sessionId);
 
     const incoming = body.messages ?? [];
@@ -170,7 +171,7 @@ export class InfiniteContextProxy {
     ];
 
     if (isStreaming) {
-      const upstream = await fetch(`${this.openaiUpstream}/v1/chat/completions`, {
+      const upstream = await fetch(`${this.openaiUpstream}/v1/chat/completions${search}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...body, messages: workingMessages, tools: mergedTools }),
@@ -193,7 +194,7 @@ export class InfiniteContextProxy {
     let lastStatus = 200;
 
     for (let hop = 0; hop <= this.maxToolHops; hop++) {
-      const upstream = await fetch(`${this.openaiUpstream}/v1/chat/completions`, {
+      const upstream = await fetch(`${this.openaiUpstream}/v1/chat/completions${search}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...body, messages: workingMessages, tools: mergedTools }),
@@ -248,7 +249,8 @@ export class InfiniteContextProxy {
   private async handleAnthropicMessages(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    rawBody: string
+    rawBody: string,
+    search = ""
   ): Promise<void> {
     const body = JSON.parse(rawBody) as {
       messages?: Array<{ role: string; content: unknown }>;
@@ -257,7 +259,7 @@ export class InfiniteContextProxy {
       [k: string]: unknown;
     };
 
-    const sessionId = String(req.headers["x-icw-session"] ?? "default");
+    const sessionId = String(req.headers["x-icw-session"] ?? req.headers["x-claude-code-session-id"] ?? "default");
     const session = this.getSession(sessionId);
 
     await this.syncIncomingMessages(session, body.messages ?? []);
@@ -268,8 +270,13 @@ export class InfiniteContextProxy {
 
     const headers = forwardHeaders(req.headers, [
       "x-api-key",
+      "authorization",
       "anthropic-version",
       "anthropic-beta",
+      "anthropic-dangerous-direct-browser-access",
+      "user-agent",
+      "x-app",
+      "x-claude-code-session-id",
     ]);
 
     const workingMessages: Array<Record<string, unknown>> = [
@@ -280,7 +287,7 @@ export class InfiniteContextProxy {
     ];
 
     if (isStreaming) {
-      const upstream = await fetch(`${this.anthropicUpstream}/v1/messages`, {
+      const upstream = await fetch(`${this.anthropicUpstream}/v1/messages${search}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...body, messages: workingMessages, tools: mergedTools }),
@@ -302,7 +309,7 @@ export class InfiniteContextProxy {
     let lastStatus = 200;
 
     for (let hop = 0; hop <= this.maxToolHops; hop++) {
-      const upstream = await fetch(`${this.anthropicUpstream}/v1/messages`, {
+      const upstream = await fetch(`${this.anthropicUpstream}/v1/messages${search}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...body, messages: workingMessages, tools: mergedTools }),
@@ -368,13 +375,13 @@ export class InfiniteContextProxy {
 
           if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
             const raw = await readBody(req);
-            await this.handleOpenAIChat(req, res, raw);
+            await this.handleOpenAIChat(req, res, raw, url.search);
             return;
           }
 
           if (req.method === "POST" && url.pathname === "/v1/messages") {
             const raw = await readBody(req);
-            await this.handleAnthropicMessages(req, res, raw);
+            await this.handleAnthropicMessages(req, res, raw, url.search);
             return;
           }
 
