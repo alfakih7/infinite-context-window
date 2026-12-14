@@ -1,0 +1,55 @@
+{
+  "name": "infinite-context-window",
+  "version": "0.1.0",
+  "description": "Drop-in infinite context engine for any AI agent harness \u2014 append-only log, prefix-stable sawtooth summary tree, exact zoom, full-text search, SDK & MCP server.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/server.d.ts",
+      "import": "./dist/mcp/server.js"
+    },
+    "./adapters": {
+      "types": "./dist/adapters/tools.d.ts",
+      "import": "./dist/adapters/tools.js"
+    }
+  },
+  "bin": {
+    "icw": "./dist/cli.js",
+    "icw-mcp": "./dist/mcp/bin.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js",
+    "demo": "npm run build && node dist/cli.js demo",
+    "mcp": "npm run build && node dist/mcp/bin.js"
+  },
+  "keywords": [
+    "llm",
+    "context-window",
+    "infinite-context",
+    "agent-memory",
+    "prompt-caching",
+    "mcp",
+    "ai-agents"
+  ],
+  "author": "alfakih7",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
