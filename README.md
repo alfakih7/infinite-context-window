@@ -11,7 +11,7 @@ Instead of dropping old messages (sliding window) or re-summarizing your whole c
 1. **Append-only disk log (`log.jsonl`)** — Every message is stored verbatim forever. Nothing is ever truncated or overwritten.
 2. **Bounded, prefix-stable prompt view (`64 KB – 128 KB`)** — New messages append at the bottom while older lines remain byte-for-byte frozen at the top, keeping LLM prompt cache hit rates above 99%.
 3. **Sawtooth batch compression (`128 KB → 64 KB`)** — Only when the active view crosses `maxViewBytes` (default `128 KB`) does a single batch pass merge adjacent old entries into `≤ 512 B` hierarchical summary nodes (`id+span | summary`) down to `targetViewBytes` (`64 KB`).
-4. **Exact recall (`zoom` + `search`)** — The agent can step down any `id+span` tree node or run full-text/regex search directly over `log.jsonl` to pull back exact original messages on demand.
+4. **Exact recall (`expand` + `search`)** — The agent can step down any `id+span` tree node or run full-text/regex search directly over `log.jsonl` to pull back exact original messages on demand.
 
 ```text
 Active view size
@@ -93,7 +93,7 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:8787
 What the proxy does automatically:
 - Syncs conversation history into `log.jsonl` (scoped by `x-icw-session` header, default `"default"`).
 - Replaces oversized histories with the bounded `<context_window>` view before forwarding upstream.
-- For non-streaming requests, injects `context_zoom` / `context_search` / `context_read_range` and resolves them locally against disk before returning the final response.
+- For non-streaming requests, injects `context_expand` / `context_search` / `context_read_range` and resolves them locally against disk before returning the final response.
 
 ### 3. CLI (Any Language / Shell Scripts)
 
@@ -101,7 +101,7 @@ What the proxy does automatically:
 icw append user "Rotated webhook key to whsec_123"
 icw view
 icw search "whsec_"
-icw zoom 0 1
+icw expand 0 1
 icw stats
 ```
 
@@ -113,7 +113,7 @@ Two separate evaluations — **engine systems metrics** and a **live LLM recall 
 
 ### 1. Live LLM Recall Eval (`npm run eval:llm`)
 
-Tested live with **Claude Haiku** over a 100-turn engineering conversation (`20.9 KB` raw, 10 specific facts planted across turns `#3..#75`, strict `10 KB` ceiling / `5 KB` target). The model receives natural-language questions with no secret keywords and chooses its own `context_search` / `context_zoom` queries:
+Tested live with **Claude Haiku** over a 100-turn engineering conversation (`20.9 KB` raw, 10 specific facts planted across turns `#3..#75`, strict `10 KB` ceiling / `5 KB` target). The model receives natural-language questions with no secret keywords and chooses its own `context_search` / `context_expand` queries:
 
 | Strategy | Context Sent | Batch Merges | Prefix Cache Stability | Correct Answers (10 Qs) | Avg Tool Calls |
 | --- | --- | --- | --- | --- | --- |
@@ -122,9 +122,9 @@ Tested live with **Claude Haiku** over a 100-turn engineering conversation (`20.
 
 ### 2. Engine Systems Benchmark (`npm run bench`)
 
-Measures storage overhead, bounded view ceiling (`128 KB → 64 KB`), byte-exact prefix stability, cumulative token reduction vs sending full history, and disk search/zoom latency (local extractive summarizer):
+Measures storage overhead, bounded view ceiling (`128 KB → 64 KB`), byte-exact prefix stability, cumulative token reduction vs sending full history, and disk search/expand latency (local extractive summarizer):
 
-| Messages | Raw Log | Active View (Peak) | Batch Merges | Byte-Exact Prefix Hit | Tokens Sent vs Naive | Append / Search / Zoom |
+| Messages | Raw Log | Active View (Peak) | Batch Merges | Byte-Exact Prefix Hit | Tokens Sent vs Naive | Append / Search / Expand |
 | --- | --- | --- | --- | --- | --- | --- |
 | 500 | 85.5 KB | 87.8 KB (87.8 KB) | 0 | **100.00%** | ~1.0x (99.6% cached) | 0.52 ms / 0.04 ms / <0.01 ms |
 | 2,000 | 352.6 KB | 106.3 KB (128.0 KB) | 4 | **99.80%** | **-52.7%** (99.8% cached) | 0.50 ms / 0.12 ms / <0.01 ms |
@@ -136,11 +136,11 @@ Measures storage overhead, bounded view ceiling (`128 KB → 64 KB`), byte-exact
 
 This is a real engineering trade-off, not magic — here is what you should know before using it:
 
-1. **Time-ordered merging gets coarse at very high spans:** Adjacent messages are merged chronologically, not by semantic topic. After thousands of turns, a `0+4096` node summarizes unrelated topics into 512 bytes, so the model cannot see fine details without calling `search()` or `zoom()`. That is why `context_search` is paired with `context_zoom`.
+1. **Time-ordered merging gets coarse at very high spans:** Adjacent messages are merged chronologically, not by semantic topic. After thousands of turns, a `0+4096` node summarizes unrelated topics into 512 bytes, so the model cannot see fine details without calling `search()` or `expand()`. That is why `context_search` is paired with `context_expand`.
 2. **One prompt-cache miss per batch merge:** Keeping the prefix frozen gives >99% cache hits between merges, at the cost of a single cache invalidation whenever the view hits `128 KB` and compresses back to `64 KB`.
 3. **Default summarizer is extractive:** Out of the box (zero API keys required), `ExtractiveSummarizer` truncates and joins text deterministically. For production semantic summaries, configure `AnthropicSummarizer`, `OpenAISummarizer` (also works with OpenRouter / Ollama / vLLM), or `createCustomSummarizer(...)`.
-4. **Live eval scope:** `npm run eval:llm` tests factual recall via `context_search` / `context_zoom` over 100 turns (`10/10` vs `3/10` sliding window), not open-ended multi-document synthesis across thousands of turns.
-5. **Proxy streaming mode:** In `stream: true` requests, the proxy compresses outbound history to `<context_window>` and forwards the stream directly, but transparent multi-hop tool resolution (`context_search` / `context_zoom`) currently runs on non-streaming requests only.
+4. **Live eval scope:** `npm run eval:llm` tests factual recall via `context_search` / `context_expand` over 100 turns (`10/10` vs `3/10` sliding window), not open-ended multi-document synthesis across thousands of turns.
+5. **Proxy streaming mode:** In `stream: true` requests, the proxy compresses outbound history to `<context_window>` and forwards the stream directly, but transparent multi-hop tool resolution (`context_search` / `context_expand`) currently runs on non-streaming requests only.
 
 ---
 

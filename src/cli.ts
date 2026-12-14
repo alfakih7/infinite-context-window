@@ -40,8 +40,8 @@ async function runDemo() {
     console.log(`  Found in #${hit.id}: ${hit.snippet}`);
   }
 
-  console.log("\nExact recall via zoom(12, 1):");
-  console.log(" ", engine.zoom(12, 1).messages?.[0]?.content);
+  console.log("\nExact recall via expand(12, 1):");
+  console.log(" ", engine.expand(12, 1).messages?.[0]?.content);
 }
 
 async function main() {
@@ -55,7 +55,7 @@ Commands:
   demo                        Run a 120-message live simulation
   append <role> <content>     Append a message to the persistent log & view
   view                        Print the active <context_window>
-  zoom <id> [span] [--raw]    Inspect a summary node or exact message
+  expand <id> [span] [--raw]    Inspect a summary node or exact message
   search <query>              Full-text search across the append-only log
   stats                       Show view bytes, batch merges, and cache hit rate
 
@@ -87,11 +87,11 @@ Env:
     return;
   }
 
-  if (cmd === "zoom") {
+  if (cmd === "expand") {
     const id = Number(rest[0]);
     const raw = rest.includes("--raw");
     const spanArg = rest[1] && !rest[1].startsWith("--") ? Number(rest[1]) : 1;
-    console.log(JSON.stringify(engine.zoom(id, spanArg, raw), null, 2));
+    console.log(JSON.stringify(engine.expand(id, spanArg, raw), null, 2));
     return;
   }
 

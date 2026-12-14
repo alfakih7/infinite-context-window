@@ -1,7 +1,7 @@
 {
   "name": "infinite-context-window",
   "version": "0.2.0",
-  "description": "Bounded-memory infinite context engine for AI agents \u2014 append-only log, prefix-stable sawtooth summary tree, exact zoom & search, TypeScript SDK, and drop-in OpenAI/Anthropic HTTP proxy.",
+  "description": "Bounded-memory infinite context engine for AI agents \u2014 append-only log, prefix-stable sawtooth summary tree, exact expand & search, TypeScript SDK, and drop-in OpenAI/Anthropic HTTP proxy.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -101,7 +101,7 @@ export class AnthropicSummarizer implements Summarizer {
     maxBytes: number
   ): Promise<string> {
     return this.ask(
-      `Merge these two adjacent history summaries into ONE compact line under ${maxBytes} bytes. Preserve concrete identifiers, errors, topics, and decisions so an agent knows whether to zoom in. Output ONLY the line.\n\nA (${left.id}+${left.span}): ${left.text}\nB (${right.id}+${right.span}): ${right.text}`,
+      `Merge these two adjacent history summaries into ONE compact line under ${maxBytes} bytes. Preserve concrete identifiers, errors, topics, and decisions so an agent knows whether to expand in. Output ONLY the line.\n\nA (${left.id}+${left.span}): ${left.text}\nB (${right.id}+${right.span}): ${right.text}`,
       maxBytes
     );
   }
@@ -164,7 +164,7 @@ export class OpenAISummarizer implements Summarizer {
     maxBytes: number
   ): Promise<string> {
     return this.ask(
-      `Merge these two adjacent history summaries into ONE compact line under ${maxBytes} bytes. Preserve concrete identifiers, errors, topics, and decisions so an agent knows whether to zoom in. Output ONLY the line.\n\nA (${left.id}+${left.span}): ${left.text}\nB (${right.id}+${right.span}): ${right.text}`,
+      `Merge these two adjacent history summaries into ONE compact line under ${maxBytes} bytes. Preserve concrete identifiers, errors, topics, and decisions so an agent knows whether to expand in. Output ONLY the line.\n\nA (${left.id}+${left.span}): ${left.text}\nB (${right.id}+${right.span}): ${right.text}`,
       maxBytes
     );
   }

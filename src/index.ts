@@ -25,5 +25,5 @@ export type {
   Summarizer,
   SummaryNode,
   ViewEntry,
-  ZoomResult,
+  ExpandResult,
 } from "./types.js";

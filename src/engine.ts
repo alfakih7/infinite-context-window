@@ -10,7 +10,7 @@ import type {
   Summarizer,
   SummaryNode,
   ViewEntry,
-  ZoomResult,
+  ExpandResult,
 } from "./types.js";
 
 function formatEntryLine(entry: ViewEntry): string {
@@ -29,7 +29,7 @@ function byteLen(s: string): number {
  *
  * Keeps every message permanently in an append-only log while maintaining
  * a bounded, prefix-stable prompt view using sawtooth batch merges
- * (maxViewBytes -> targetViewBytes) and exact on-demand recall via zoom() + search().
+ * (maxViewBytes -> targetViewBytes) and exact on-demand recall via expand() + search().
  */
 export class InfiniteContextEngine {
   private readonly store: ContextStore;
@@ -76,13 +76,30 @@ export class InfiniteContextEngine {
 
     const state = this.store.getViewState();
     const text = `[${role}] ${content}`;
-    const rawEntry: ViewEntry = {
-      kind: "raw",
-      id,
-      span: 1,
-      text,
-      bytes: byteLen(`${id}| ${text}\n`),
-    };
+    const rawBytes = byteLen(`${id}| ${text}\n`);
+    const maxSingleRawBytes = Math.max(this.maxSummaryBytes * 2, Math.floor(this.targetViewBytes * 0.75));
+    let rawEntry: ViewEntry;
+    if (rawBytes > maxSingleRawBytes) {
+      // Oversized single message: full content stays verbatim in log.jsonl;
+      // active view gets a bounded leaf summary card so viewBytes can never overflow maxViewBytes.
+      const leaf = await this.ensureLeafNode(id, true);
+      rawEntry = {
+        kind: "summary",
+        id: leaf.id,
+        span: 1,
+        text: `[oversized ${Math.ceil(rawBytes / 1024)} KB — use context_expand(${id}, 1) or context_search] ${leaf.summary}`,
+        bytes: 0,
+      };
+      rawEntry.bytes = byteLen(`${rawEntry.id}+1| ${rawEntry.text}\n`);
+    } else {
+      rawEntry = {
+        kind: "raw",
+        id,
+        span: 1,
+        text,
+        bytes: rawBytes,
+      };
+    }
 
     const entries = [...state.entries, rawEntry];
     let batchMerged = false;
@@ -290,7 +307,7 @@ export class InfiniteContextEngine {
     const { entries } = this.store.getViewState();
     const lines = entries.map(formatEntryLine).join("\n");
     const header = includeInstructions
-      ? `<!-- Lines marked "id+span|" are summaries of messages [id..id+span-1]. Use zoom(id, span) to drill down or search(query) for exact matches. -->\n`
+      ? `<!-- Lines marked "id+span|" are summaries of messages [id..id+span-1]. Use expand(id, span) to drill down or search(query) for exact matches. -->\n`
       : "";
     return `<${tag}>\n${header}${lines}\n</${tag}>`;
   }
@@ -308,7 +325,7 @@ export class InfiniteContextEngine {
    * - If span > 1 and child summary nodes exist, returns the two half-span children;
    *   otherwise returns the exact original messages for that range.
    */
-  zoom(id: number, span = 1, raw = false): ZoomResult {
+  expand(id: number, span = 1, raw = false): ExpandResult {
     const safeSpan = Math.max(1, Math.floor(span));
     if (safeSpan === 1 || raw) {
       return {
@@ -342,7 +359,7 @@ export class InfiniteContextEngine {
 
   /**
    * Fast full-text or regex search across the entire append-only disk log.
-   * Pairs with zoom() so needles buried deep in old merged summaries stay 100% findable.
+   * Pairs with expand() so needles buried deep in old merged summaries stay 100% findable.
    */
   search(query: string, options?: { limit?: number; regex?: boolean; caseSensitive?: boolean }): SearchHit[] {
     const limit = Math.max(1, options?.limit ?? 10);

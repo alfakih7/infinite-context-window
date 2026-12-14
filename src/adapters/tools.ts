@@ -14,7 +14,7 @@ export interface GenericToolDefinition {
 
 export const ICW_TOOL_DEFINITIONS: readonly GenericToolDefinition[] = [
   {
-    name: "context_zoom",
+    name: "context_expand",
     description:
       "Inspect a summarized history node (id, span) from the context window. Returns either its two half-size child summaries or exact original messages from the append-only log. Set raw=true or span=1 to read verbatim messages.",
     parameters: {
@@ -95,11 +95,11 @@ export function handleContextToolCall(
   const args = typeof rawArgs === "string" ? (JSON.parse(rawArgs) as Record<string, unknown>) : rawArgs;
 
   switch (toolName) {
-    case "context_zoom": {
+    case "context_expand": {
       const id = Number(args.id);
       const span = args.span !== undefined ? Number(args.span) : 1;
       const raw = Boolean(args.raw ?? false);
-      return engine.zoom(id, span, raw);
+      return engine.expand(id, span, raw);
     }
     case "context_search": {
       const query = String(args.query ?? "");

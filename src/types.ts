@@ -58,7 +58,7 @@ export interface EngineStats {
   estimatedCacheHitRate: number;
 }
 
-export interface ZoomResult {
+export interface ExpandResult {
   id: number;
   span: number;
   level: "messages" | "children";

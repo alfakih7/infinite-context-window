@@ -65,7 +65,7 @@ async function runScaleBenchmark(totalMessages: number) {
     }
 
     const searchTimes: number[] = [];
-    const zoomTimes: number[] = [];
+    const expandTimes: number[] = [];
     for (let k = 0; k < 25; k++) {
       const targetId = Math.floor((k * totalMessages) / 25);
       const ts0 = performance.now();
@@ -73,8 +73,8 @@ async function runScaleBenchmark(totalMessages: number) {
       searchTimes.push(performance.now() - ts0);
 
       const tz0 = performance.now();
-      engine.zoom(targetId, 1);
-      zoomTimes.push(performance.now() - tz0);
+      engine.expand(targetId, 1);
+      expandTimes.push(performance.now() - tz0);
     }
 
     const tr0 = performance.now();
@@ -104,7 +104,7 @@ async function runScaleBenchmark(totalMessages: number) {
       uncachedReductionVsNaivePct: (1 - icwUncachedSentBytes / naiveCumulativeSentBytes) * 100,
       appendAvgMs: avg(appendTimes),
       searchAvgMs: avg(searchTimes),
-      zoomAvgMs: avg(zoomTimes),
+      expandAvgMs: avg(expandTimes),
       coldReloadMs: reloadMs,
       reloadOk: reloaded.stats().totalMessages === totalMessages,
     };
@@ -123,7 +123,7 @@ async function main() {
     console.log(`  Sawtooth merges     : ${r.batchMerges} batches (max span=${r.maxSpan})`);
     console.log(`  Byte-exact cache hit: ${r.exactBytePrefixHitRatePct.toFixed(2)}% of turns`);
     console.log(`  Cumulative tokens   : Naive ${(r.naiveTotalTokensSent / 1e6).toFixed(2)}M vs ICW ${(r.icwTotalTokensSent / 1e6).toFixed(2)}M (${r.tokenSavingsVsNaivePct.toFixed(1)}% fewer sent; ${r.uncachedReductionVsNaivePct.toFixed(2)}% fewer uncached)`);
-    console.log(`  Latency             : append ${r.appendAvgMs.toFixed(2)}ms | search ${r.searchAvgMs.toFixed(2)}ms | zoom ${r.zoomAvgMs.toFixed(3)}ms | reload ${r.coldReloadMs.toFixed(1)}ms (ok=${r.reloadOk})\n`);
+    console.log(`  Latency             : append ${r.appendAvgMs.toFixed(2)}ms | search ${r.searchAvgMs.toFixed(2)}ms | expand ${r.expandAvgMs.toFixed(3)}ms | reload ${r.coldReloadMs.toFixed(1)}ms (ok=${r.reloadOk})\n`);
   }
 }
 

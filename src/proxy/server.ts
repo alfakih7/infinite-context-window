@@ -5,7 +5,7 @@ import { InfiniteContextEngine } from "../engine.js";
 import type { EngineOptions, Summarizer } from "../types.js";
 
 const INTERNAL_TOOL_NAMES = new Set([
-  "context_zoom",
+  "context_expand",
   "context_search",
   "context_read_range",
 ]);
@@ -21,7 +21,7 @@ export interface ProxyOptions {
   engineOptions?: Omit<EngineOptions, "storageDir" | "summarizer">;
   /** Optional shared summarizer instance. */
   summarizer?: Summarizer;
-  /** Max internal zoom/search tool hops per request before returning. Default: 4. */
+  /** Max internal expand/search tool hops per request before returning. Default: 4. */
   maxToolHops?: number;
 }
 
@@ -77,7 +77,7 @@ function forwardHeaders(
  * Point any agent harness at this proxy via OPENAI_BASE_URL or ANTHROPIC_BASE_URL:
  * 1. New conversation turns are synced into an append-only InfiniteContextEngine.
  * 2. Outbound history is replaced with the bounded prefix-stable <context_window> view.
- * 3. For non-streaming requests, context_zoom / context_search / context_read_range
+ * 3. For non-streaming requests, context_expand / context_search / context_read_range
  *    tool calls are resolved transparently from disk before returning the final answer.
  */
 export class InfiniteContextProxy {
@@ -166,7 +166,7 @@ export class InfiniteContextProxy {
       ...systemMsgs,
       {
         role: "user",
-        content: `${viewBlock}\n\nRespond to the latest user turn at the bottom of <context_window>. Use context_search or context_zoom if you need exact details from earlier summarized spans.`,
+        content: `${viewBlock}\n\nRespond to the latest user turn at the bottom of <context_window>. Use context_search or context_expand if you need exact details from earlier summarized spans.`,
       },
     ];
 
@@ -282,7 +282,7 @@ export class InfiniteContextProxy {
     const workingMessages: Array<Record<string, unknown>> = [
       {
         role: "user",
-        content: `${viewBlock}\n\nRespond to the latest user turn at the bottom of <context_window>. Use context_search or context_zoom if you need exact details from earlier summarized spans.`,
+        content: `${viewBlock}\n\nRespond to the latest user turn at the bottom of <context_window>. Use context_search or context_expand if you need exact details from earlier summarized spans.`,
       },
     ];
 

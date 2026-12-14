@@ -40,7 +40,7 @@ describe("InfiniteContextEngine", () => {
       assert.ok(stats.estimatedCacheHitRate > 0.85);
       assert.ok(stats.maxSpan >= 2);
 
-      const exact = engine.zoom(7, 1);
+      const exact = engine.expand(7, 1);
       assert.equal(exact.level, "messages");
       assert.ok(exact.messages?.[0]?.content.includes(secret));
 
@@ -62,7 +62,7 @@ describe("InfiniteContextEngine", () => {
     }
   });
 
-  it("zooms into merged nodes step-by-step down to exact messages", async () => {
+  it("expands into merged nodes step-by-step down to exact messages", async () => {
     const engine = new InfiniteContextEngine({
       maxViewBytes: 1200,
       targetViewBytes: 600,
@@ -71,19 +71,19 @@ describe("InfiniteContextEngine", () => {
     });
 
     for (let i = 0; i < 40; i++) {
-      await engine.append("user", `Event #${i}: detailed log output payload for testing binary tree zoom traversal.`);
+      await engine.append("user", `Event #${i}: detailed log output payload for testing binary tree expand traversal.`);
     }
 
     const topSummary = engine.getViewEntries().find((e) => e.span >= 2);
     assert.ok(topSummary, "Expected at least one merged summary entry");
 
-    const zoomed = engine.zoom(topSummary.id, topSummary.span);
-    assert.equal(zoomed.level, "children");
-    assert.equal(zoomed.children?.length, 2);
+    const expanded = engine.expand(topSummary.id, topSummary.span);
+    assert.equal(expanded.level, "children");
+    assert.equal(expanded.children?.length, 2);
 
-    const rawZoom = engine.zoom(topSummary.id, topSummary.span, true);
-    assert.equal(rawZoom.level, "messages");
-    assert.equal(rawZoom.messages?.length, topSummary.span);
+    const rawExpand = engine.expand(topSummary.id, topSummary.span, true);
+    assert.equal(rawExpand.level, "messages");
+    assert.equal(rawExpand.messages?.length, topSummary.span);
   });
 
   it("exposes OpenAI & Anthropic tool definitions and dispatches tool calls", async () => {
@@ -98,15 +98,31 @@ describe("InfiniteContextEngine", () => {
     assert.equal(searchRes.length, 1);
     assert.equal(searchRes[0]?.id, 0);
 
-    const zoomRes = handleContextToolCall(engine, "context_zoom", JSON.stringify({ id: 1, span: 1 })) as {
+    const expandRes = handleContextToolCall(engine, "context_expand", JSON.stringify({ id: 1, span: 1 })) as {
       messages: Array<{ content: string }>;
     };
-    assert.ok(zoomRes.messages[0]?.content.includes("9001"));
+    assert.ok(expandRes.messages[0]?.content.includes("9001"));
 
     // Multi-word natural LLM queries (non-contiguous words)
     const multiHit = engine.search("service alpha port 9001");
     assert.ok(multiHit.length >= 1);
     assert.equal(multiHit[0]?.id, 1);
+  });
+
+  it("keeps view under ceiling even when a single huge message exceeds maxViewBytes", async () => {
+    const engine = new InfiniteContextEngine({
+      maxViewBytes: 4096,
+      targetViewBytes: 2048,
+      maxSummaryBytes: 200,
+    });
+    const huge = "LOG_LINE ".repeat(3000) + "BURIED_ERROR_9911 " + "TAIL ".repeat(500);
+    await engine.append("user", huge);
+
+    assert.ok(engine.stats().viewBytes <= 4096, `Expected view <= 4096, got ${engine.stats().viewBytes}`);
+    assert.equal(engine.getMessage(0)?.content, huge);
+    const hits = engine.search("BURIED_ERROR_9911");
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0]?.id, 0);
   });
 });
 

@@ -169,7 +169,7 @@ async function runEval() {
       const sOk = slidingAns.toLowerCase().includes(fact.expected.toLowerCase());
       if (sOk) slidingCorrect++;
 
-      // 2. ICW bounded view + agentic tool loop (LLM picks its own search/zoom args)
+      // 2. ICW bounded view + agentic tool loop (LLM picks its own search/expand args)
       const scratch: string[] = [];
       let icwAns = "";
       let hops = 0;
@@ -180,7 +180,7 @@ async function runEval() {
           "You are answering a question from a compressed conversation history (<context_window>).",
           "You have two tools if the exact detail is hidden inside a summarized line (id+span|):",
           '  - context_search: {"tool":"context_search","args":{"query":"<1-2 keywords>"}}',
-          '  - context_zoom: {"tool":"context_zoom","args":{"id":<int>,"span":<int>,"raw":true}}',
+          '  - context_expand: {"tool":"context_expand","args":{"id":<int>,"span":<int>,"raw":true}}',
           "",
           "If you need to look something up, reply ONLY with: TOOL_CALL: {...json...}",
           "Otherwise, reply with ONLY the short direct answer (no tool call).",
@@ -217,7 +217,7 @@ async function runEval() {
 
     console.log("\n=== Final Live LLM Score ===");
     console.log(`  Sliding Window (10 KB) : ${slidingCorrect}/${FACTS.length} (${(slidingCorrect / FACTS.length) * 100}%)`);
-    console.log(`  ICW + zoom/search      : ${icwCorrect}/${FACTS.length} (${(icwCorrect / FACTS.length) * 100}%) | avg ${(totalToolCalls / FACTS.length).toFixed(1)} tool calls/question`);
+    console.log(`  ICW + expand/search      : ${icwCorrect}/${FACTS.length} (${(icwCorrect / FACTS.length) * 100}%) | avg ${(totalToolCalls / FACTS.length).toFixed(1)} tool calls/question`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
