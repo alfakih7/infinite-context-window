@@ -131,7 +131,7 @@ export class InfiniteContextEngine {
     for (let i = 0; i < compactableLimit && this.computeViewBytes(entries) > this.targetViewBytes; i++) {
       const e = entries[i];
       if (!e || e.kind !== "raw") continue;
-      const leaf = await this.ensureLeafNode(e.id);
+      const leaf = await this.ensureLeafNode(e.id, false);
       entries[i] = {
         kind: "summary",
         id: leaf.id,
@@ -159,8 +159,8 @@ export class InfiniteContextEngine {
       const right = entries[pairIdx + 1]!;
 
       // Ensure both sides have cached summary nodes before merging
-      const leftNode = await this.ensureEntrySummaryNode(left);
-      const rightNode = await this.ensureEntrySummaryNode(right);
+      const leftNode = await this.ensureEntrySummaryNode(left, false);
+      const rightNode = await this.ensureEntrySummaryNode(right, false);
 
       const mergedSpan = leftNode.span + rightNode.span;
       let parent = this.store.getNode(leftNode.id, mergedSpan);
@@ -180,7 +180,7 @@ export class InfiniteContextEngine {
           bytes: byteLen(mergedText),
           createdAt: new Date().toISOString(),
         };
-        this.store.setNode(parent);
+        this.store.setNode(parent, false);
       }
 
       const mergedEntry: ViewEntry = {
@@ -195,6 +195,7 @@ export class InfiniteContextEngine {
       operations++;
     }
 
+    if (operations > 0) this.store.flushNodesNow();
     return operations;
   }
 
@@ -235,7 +236,7 @@ export class InfiniteContextEngine {
     return bestIdx;
   }
 
-  private async ensureLeafNode(id: number): Promise<SummaryNode> {
+  private async ensureLeafNode(id: number, flush = true): Promise<SummaryNode> {
     const existing = this.store.getNode(id, 1);
     if (existing) return existing;
     const msg = this.store.getMessage(id);
@@ -253,13 +254,13 @@ export class InfiniteContextEngine {
       bytes: byteLen(summary),
       createdAt: new Date().toISOString(),
     };
-    this.store.setNode(node);
+    this.store.setNode(node, flush);
     return node;
   }
 
-  private async ensureEntrySummaryNode(entry: ViewEntry): Promise<SummaryNode> {
+  private async ensureEntrySummaryNode(entry: ViewEntry, flush = true): Promise<SummaryNode> {
     if (entry.span === 1 && entry.kind === "raw") {
-      return this.ensureLeafNode(entry.id);
+      return this.ensureLeafNode(entry.id, flush);
     }
     const existing = this.store.getNode(entry.id, entry.span);
     if (existing) return existing;
@@ -270,7 +271,7 @@ export class InfiniteContextEngine {
       bytes: byteLen(entry.text),
       createdAt: new Date().toISOString(),
     };
-    this.store.setNode(node);
+    this.store.setNode(node, flush);
     return node;
   }
 

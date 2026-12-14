@@ -97,8 +97,12 @@ export class ContextStore {
     return this.nodes.get(ContextStore.nodeKey(id, span));
   }
 
-  setNode(node: SummaryNode): void {
+  setNode(node: SummaryNode, flush = true): void {
     this.nodes.set(ContextStore.nodeKey(node.id, node.span), node);
+    if (flush) this.flushNodes();
+  }
+
+  flushNodesNow(): void {
     this.flushNodes();
   }
 

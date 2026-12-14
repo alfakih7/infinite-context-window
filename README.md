@@ -115,6 +115,18 @@ icw stats
 | `keepRecentRaw` | `4` | Recent tail messages kept verbatim |
 | `summarizer` / `ICW_SUMMARIZER` | `extractive` | `extractive`, `anthropic`, `openai`, or custom function |
 
+---
+
+## Benchmark
+
+Run `npm run bench` to reproduce (128 KB ceiling → 64 KB target, 50 buried needles spread across the full log):
+
+| Messages | Raw Log | Active View (Peak) | Batch Merges | Byte-Exact Prefix Hit | Tokens Sent vs Naive | Needle Recall (ICW vs Sliding-128KB) | Search / Zoom Latency |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 500 | 85.5 KB | 87.8 KB (87.8 KB) | 0 | 100.00% | ~1.0x (99.6% cached) | **50/50 (100%)** vs 50/50 (100%) | 0.03 ms / <0.01 ms |
+| 2,000 | 352.6 KB | 106.3 KB (128.0 KB) | 4 | 99.80% | **-52.7%** (99.8% cached) | **50/50 (100%)** vs 18/50 (36%) | 0.10 ms / <0.01 ms |
+| 5,000 | 890.3 KB | 82.2 KB (128.0 KB) | 13 | 99.74% | **-79.5%** (99.9% cached) | **50/50 (100%)** vs 7/50 (14%) | 0.24 ms / <0.01 ms |
+
 ## License
 
 MIT
