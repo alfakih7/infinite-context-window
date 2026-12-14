@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import {
   InfiniteContextEngine,
-  InfiniteContextMcpServer,
+  InfiniteContextProxy,
   anthropicTools,
   handleContextToolCall,
   openAITools,
@@ -36,20 +37,17 @@ describe("InfiniteContextEngine", () => {
       assert.equal(stats.totalMessages, 100);
       assert.ok(stats.batchMerges >= 2, `Expected >=2 batch merges, got ${stats.batchMerges}`);
       assert.ok(stats.viewBytes <= 4096, `View exceeded ceiling: ${stats.viewBytes}`);
-      assert.ok(stats.estimatedCacheHitRate > 0.85, `Expected high cache stability, got ${stats.estimatedCacheHitRate}`);
-      assert.ok(stats.maxSpan >= 2, `Expected merged spans >= 2, got ${stats.maxSpan}`);
+      assert.ok(stats.estimatedCacheHitRate > 0.85);
+      assert.ok(stats.maxSpan >= 2);
 
-      // Original log on disk is completely intact
       const exact = engine.zoom(7, 1);
       assert.equal(exact.level, "messages");
       assert.ok(exact.messages?.[0]?.content.includes(secret));
 
-      // Search finds buried detail across 100 messages
       const hits = engine.search(secret);
       assert.equal(hits.length, 1);
       assert.equal(hits[0]?.id, 7);
 
-      // Reload from disk and verify full persistence
       const reloaded = new InfiniteContextEngine({
         storageDir: dir,
         maxViewBytes: 4096,
@@ -105,31 +103,97 @@ describe("InfiniteContextEngine", () => {
     };
     assert.ok(zoomRes.messages[0]?.content.includes("9001"));
   });
+});
 
-  it("serves MCP JSON-RPC requests cleanly", async () => {
-    const server = new InfiniteContextMcpServer();
+describe("InfiniteContextProxy", () => {
+  it("intercepts OpenAI chat completions, compresses history, and transparently resolves context_search", async () => {
+    let upstreamCalls = 0;
+    let sawBoundedContext = false;
 
-    const init = await server.handleRequest({ jsonrpc: "2.0", id: 1, method: "initialize" });
-    assert.equal((init as { result: { serverInfo: { name: string } } }).result.serverInfo.name, "infinite-context-window");
+    const mockUpstream = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        upstreamCalls++;
+        const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        const firstUser = payload.messages.find((m) => m.role === "user")?.content ?? "";
+        if (firstUser.includes("<context_window>")) sawBoundedContext = true;
 
-    const list = await server.handleRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    const tools = (list as { result: { tools: Array<{ name: string }> } }).result.tools;
-    assert.equal(tools.length, 5);
+        res.writeHead(200, { "content-type": "application/json" });
+        if (upstreamCalls === 1) {
+          // Model asks to search the append-only log for the buried token
+          res.end(
+            JSON.stringify({
+              id: "chatcmpl-1",
+              choices: [
+                {
+                  message: {
+                    role: "assistant",
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: "call_1",
+                        type: "function",
+                        function: { name: "context_search", arguments: JSON.stringify({ query: "KEY_ALPHA_99" }) },
+                      },
+                    ],
+                  },
+                },
+              ],
+            })
+          );
+          return;
+        }
 
-    await server.handleRequest({
-      jsonrpc: "2.0",
-      id: 3,
-      method: "tools/call",
-      params: { name: "icw_append", arguments: { role: "user", content: "Remember key K-42" } },
+        // Second call has the tool result injected by the proxy
+        const toolMsg = payload.messages.find((m) => m.role === "tool")?.content ?? "";
+        assert.ok(toolMsg.includes("KEY_ALPHA_99"), "Expected proxy to inject search result");
+        res.end(
+          JSON.stringify({
+            id: "chatcmpl-2",
+            choices: [{ message: { role: "assistant", content: "Found KEY_ALPHA_99 in message #2." } }],
+          })
+        );
+      });
     });
 
-    const search = await server.handleRequest({
-      jsonrpc: "2.0",
-      id: 4,
-      method: "tools/call",
-      params: { name: "icw_search", arguments: { query: "K-42" } },
+    await new Promise<void>((resolve) => mockUpstream.listen(0, "127.0.0.1", () => resolve()));
+    const upAddr = mockUpstream.address();
+    const upPort = typeof upAddr === "object" && upAddr ? upAddr.port : 0;
+
+    const proxy = new InfiniteContextProxy({
+      openaiUpstream: `http://127.0.0.1:${upPort}`,
+      engineOptions: { maxViewBytes: 2048, targetViewBytes: 1024, maxSummaryBytes: 128 },
     });
-    const text = (search as { result: { content: Array<{ text: string }> } }).result.content[0]?.text ?? "";
-    assert.ok(text.includes("K-42"));
+    const { url } = await proxy.listen(0, "127.0.0.1");
+
+    try {
+      const bigHistory = Array.from({ length: 45 }, (_, i) => ({
+        role: i % 2 === 0 ? "user" : "assistant",
+        content:
+          i === 2
+            ? "Provisioned billing secret KEY_ALPHA_99 on production worker."
+            : `Turn ${i}: routine deployment status check and telemetry inspection for cluster ${i}.`,
+      }));
+      bigHistory.push({ role: "user", content: "What was the billing secret?" });
+
+      const resp = await fetch(`${url}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-icw-session": "s1" },
+        body: JSON.stringify({ model: "gpt-4o-mini", messages: bigHistory }),
+      });
+      const json = (await resp.json()) as { choices: Array<{ message: { content: string } }> };
+
+      assert.equal(resp.status, 200);
+      assert.equal(sawBoundedContext, true);
+      assert.equal(upstreamCalls, 2);
+      assert.ok(json.choices[0]?.message.content.includes("KEY_ALPHA_99"));
+      assert.ok(Number(resp.headers.get("x-icw-view-bytes")) <= 2048);
+    } finally {
+      await proxy.close();
+      await new Promise<void>((resolve) => mockUpstream.close(() => resolve()));
+    }
   });
 });

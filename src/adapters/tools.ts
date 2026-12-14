@@ -95,22 +95,19 @@ export function handleContextToolCall(
   const args = typeof rawArgs === "string" ? (JSON.parse(rawArgs) as Record<string, unknown>) : rawArgs;
 
   switch (toolName) {
-    case "context_zoom":
-    case "icw_zoom": {
+    case "context_zoom": {
       const id = Number(args.id);
       const span = args.span !== undefined ? Number(args.span) : 1;
       const raw = Boolean(args.raw ?? false);
       return engine.zoom(id, span, raw);
     }
-    case "context_search":
-    case "icw_search": {
+    case "context_search": {
       const query = String(args.query ?? "");
       const limit = args.limit !== undefined ? Number(args.limit) : 10;
       const regex = Boolean(args.regex ?? false);
       return engine.search(query, { limit, regex });
     }
-    case "context_read_range":
-    case "icw_read_range": {
+    case "context_read_range": {
       const startId = Number(args.startId);
       const count = args.count !== undefined ? Number(args.count) : 5;
       return engine.getRange(startId, count);

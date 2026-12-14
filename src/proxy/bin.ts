@@ -2,7 +2,7 @@
 import path from "node:path";
 import { AnthropicSummarizer, ExtractiveSummarizer, OpenAISummarizer } from "../summarizer.js";
 import type { Summarizer } from "../types.js";
-import { InfiniteContextMcpServer } from "./server.js";
+import { InfiniteContextProxy } from "./server.js";
 
 function buildSummarizerFromEnv(): Summarizer {
   const provider = (process.env.ICW_SUMMARIZER ?? "extractive").toLowerCase();
@@ -18,7 +18,9 @@ function buildSummarizerFromEnv(): Summarizer {
   return new ExtractiveSummarizer();
 }
 
-const storageDir = process.env.ICW_STORAGE_DIR ?? path.resolve(process.cwd(), ".icw");
+const port = Number(process.env.ICW_PORT ?? 8787);
+const host = process.env.ICW_HOST ?? "127.0.0.1";
+const storageDir = process.env.ICW_STORAGE_DIR ?? path.resolve(process.cwd(), ".icw-proxy");
 const maxViewBytes = process.env.ICW_MAX_VIEW_BYTES
   ? Number(process.env.ICW_MAX_VIEW_BYTES)
   : 128 * 1024;
@@ -26,11 +28,17 @@ const targetViewBytes = process.env.ICW_TARGET_VIEW_BYTES
   ? Number(process.env.ICW_TARGET_VIEW_BYTES)
   : Math.floor(maxViewBytes / 2);
 
-const server = new InfiniteContextMcpServer({
+const proxy = new InfiniteContextProxy({
   storageDir,
-  maxViewBytes,
-  targetViewBytes,
+  openaiUpstream: process.env.ICW_OPENAI_UPSTREAM ?? "https://api.openai.com",
+  anthropicUpstream: process.env.ICW_ANTHROPIC_UPSTREAM ?? "https://api.anthropic.com",
   summarizer: buildSummarizerFromEnv(),
+  engineOptions: { maxViewBytes, targetViewBytes },
 });
 
-server.serveStdio();
+proxy.listen(port, host).then(({ url }) => {
+  console.log(`infinite-context-window proxy listening on ${url}`);
+  console.log(`  OpenAI base URL   : ${url}/v1`);
+  console.log(`  Anthropic base URL: ${url}`);
+  console.log(`  Storage dir       : ${storageDir}`);
+});

@@ -13,7 +13,8 @@ export {
   anthropicTools,
   handleContextToolCall,
 } from "./adapters/tools.js";
-export { InfiniteContextMcpServer } from "./mcp/server.js";
+export { InfiniteContextProxy } from "./proxy/server.js";
+export type { ProxyOptions } from "./proxy/server.js";
 export type {
   AppendResult,
   EngineOptions,
