@@ -38,7 +38,7 @@ export const ICW_TOOL_DEFINITIONS: readonly GenericToolDefinition[] = [
   {
     name: "context_search",
     description:
-      "Search the full append-only conversation log by keyword or regex. Use this to locate exact identifiers, error messages, keys, or facts buried in older summaries.",
+      "Search the full append-only conversation log by keyword or regex. Results are ranked by relevance with newest message ID first on ties — if a config or fact changed later in the chat, prefer the higher message id.",
     parameters: {
       type: "object",
       properties: {
@@ -105,7 +105,13 @@ export function handleContextToolCall(
       const query = String(args.query ?? "");
       const limit = args.limit !== undefined ? Number(args.limit) : 10;
       const regex = Boolean(args.regex ?? false);
-      return engine.search(query, { limit, regex });
+      return engine.search(query, { limit, regex }).map((hit) => ({
+        ...hit,
+        content:
+          hit.content.length <= 1200
+            ? hit.content
+            : `${hit.content.slice(0, 1200)}... [truncated; call context_expand(id=${hit.id}, span=1, raw=true)]`,
+      }));
     }
     case "context_read_range": {
       const startId = Number(args.startId);

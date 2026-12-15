@@ -130,6 +130,21 @@ describe("InfiniteContextEngine", () => {
     assert.ok(chunk.messages?.[0]?.content.includes("BURIED_ERROR_9911_ON_LINE_42"));
     assert.ok(Buffer.byteLength(chunk.messages![0]!.content, "utf8") <= 1200);
   });
+
+  it("handles natural-language stopword queries and ranks newest state update first", async () => {
+    const engine = new InfiniteContextEngine();
+    await engine.append("user", "Initial config: staging Postgres port is 5491.");
+    await engine.append("assistant", "Noted port 5491.");
+    await engine.append("user", "Migration update: staging Postgres port is now 6432.");
+
+    const hits = engine.search("what is the staging postgres port");
+    assert.ok(hits.length >= 2, `Expected >=2 hits, got ${hits.length}`);
+    assert.equal(hits[0]?.id, 2, "Expected newest state update (id=2) ranked first");
+    assert.ok(hits[0]?.content.includes("6432"));
+
+    const md = engine.exportMarkdown();
+    assert.ok(md.includes("#0 (user)") && md.includes("6432"));
+  });
 });
 
 describe("InfiniteContextProxy", () => {
@@ -221,6 +236,93 @@ describe("InfiniteContextProxy", () => {
     } finally {
       await proxy.close();
       await new Promise<void>((resolve) => mockUpstream.close(() => resolve()));
+    }
+  });
+
+  it("exposes live /stats telemetry and preserves syncedClientMessages across auto-chunked restarts", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "icw-proxy-test-"));
+    const mockUpstream = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id: "chatcmpl-ok",
+            choices: [{ message: { role: "assistant", content: "Acknowledged." } }],
+          })
+        );
+      });
+    });
+
+    await new Promise<void>((resolve) => mockUpstream.listen(0, "127.0.0.1", () => resolve()));
+    const upAddr = mockUpstream.address();
+    const upPort = typeof upAddr === "object" && upAddr ? upAddr.port : 0;
+
+    const proxy1 = new InfiniteContextProxy({
+      storageDir: dir,
+      openaiUpstream: `http://127.0.0.1:${upPort}`,
+      engineOptions: { maxViewBytes: 4096, targetViewBytes: 2048, chunkBytes: 1024 },
+    });
+    const { url: url1 } = await proxy1.listen(0, "127.0.0.1");
+
+    try {
+      const hugeMsg = "LOG_LINE_DATA ".repeat(600); // > 8 KB -> splits into multiple chunks
+      const r1 = await fetch(`${url1}/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-icw-session": "chunked-s1" },
+        body: JSON.stringify({ model: "gpt-4o-mini", messages: [{ role: "user", content: hugeMsg }] }),
+      });
+      assert.equal(r1.status, 200);
+      assert.ok(r1.headers.get("x-icw-prefix-hit") !== null);
+
+      const stResp = await fetch(`${url1}/stats?session=chunked-s1`);
+      assert.equal(stResp.status, 200);
+      const st = (await stResp.json()) as {
+        syncedClientMessages: number;
+        requests: number;
+        engine: { totalMessages: number };
+      };
+      assert.equal(st.requests, 1);
+      assert.equal(st.syncedClientMessages, 2); // 1 huge user msg + 1 assistant reply
+      assert.ok(st.engine.totalMessages > 5, "Expected huge message to split into >5 engine chunks");
+
+      await proxy1.close();
+
+      // Restart proxy from disk and verify syncedCount reloaded as client message count (2), not chunk count
+      const proxy2 = new InfiniteContextProxy({
+        storageDir: dir,
+        openaiUpstream: `http://127.0.0.1:${upPort}`,
+        engineOptions: { maxViewBytes: 4096, targetViewBytes: 2048, chunkBytes: 1024 },
+      });
+      const { url: url2 } = await proxy2.listen(0, "127.0.0.1");
+      try {
+        const sReloaded = proxy2.getSession("chunked-s1");
+        assert.equal(sReloaded.syncedCount, 2);
+
+        const r2 = await fetch(`${url2}/v1/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-icw-session": "chunked-s1" },
+          body: JSON.stringify({
+            model: "gpt-4o-mini",
+            messages: [
+              { role: "user", content: hugeMsg },
+              { role: "assistant", content: "Acknowledged." },
+              { role: "user", content: "Follow-up turn after reload" },
+            ],
+          }),
+        });
+        assert.equal(r2.status, 200);
+        const allStats = (await (await fetch(`${url2}/stats`)).json()) as { sessions: number };
+        assert.equal(allStats.sessions, 1);
+        assert.equal(proxy2.getSession("chunked-s1").syncedCount, 4);
+      } finally {
+        await proxy2.close();
+      }
+    } finally {
+      await proxy1.close();
+      await new Promise<void>((resolve) => mockUpstream.close(() => resolve()));
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

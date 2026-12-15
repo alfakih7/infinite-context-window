@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { anthropicTools, handleContextToolCall, openAITools } from "../adapters/tools.js";
@@ -25,9 +26,31 @@ export interface ProxyOptions {
   maxToolHops?: number;
 }
 
+interface SessionTelemetry {
+  requests: number;
+  upstreamCalls: number;
+  rawInputBytes: number;
+  upstreamBytesSent: number;
+  lcpPrevBytes: number;
+  lcpMatchedBytes: number;
+  lastWirePrefix: string;
+  toolCalls: Record<string, number>;
+}
+
 interface SessionState {
+  id: string;
   engine: InfiniteContextEngine;
+  /** Number of client-level messages already synced (independent of chunk expansion). */
   syncedCount: number;
+  metaPath?: string;
+  telemetry: SessionTelemetry;
+}
+
+function lcpBytes(a: string, b: string): number {
+  const len = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < len && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+  return Buffer.byteLength(a.slice(0, i), "utf8");
 }
 
 function stringifyContent(content: unknown): string {
@@ -103,23 +126,90 @@ export class InfiniteContextProxy {
     const cleanId = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_") || "default";
     let session = this.sessions.get(cleanId);
     if (!session) {
+      const sessionDir = this.storageDir ? path.join(this.storageDir, cleanId) : undefined;
       const engine = new InfiniteContextEngine({
         ...this.engineOptions,
         summarizer: this.summarizer,
-        storageDir: this.storageDir ? path.join(this.storageDir, cleanId) : undefined,
+        storageDir: sessionDir,
       });
-      session = { engine, syncedCount: engine.stats().totalMessages };
+      const metaPath = sessionDir ? path.join(sessionDir, "proxy-meta.json") : undefined;
+      let syncedCount = engine.stats().totalMessages;
+      if (metaPath && fs.existsSync(metaPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8")) as { syncedCount?: number };
+          if (typeof parsed.syncedCount === "number") syncedCount = parsed.syncedCount;
+        } catch {
+          // Ignore corrupt metadata and fall back to engine message count
+        }
+      }
+      session = {
+        id: cleanId,
+        engine,
+        syncedCount,
+        metaPath,
+        telemetry: {
+          requests: 0,
+          upstreamCalls: 0,
+          rawInputBytes: 0,
+          upstreamBytesSent: 0,
+          lcpPrevBytes: 0,
+          lcpMatchedBytes: 0,
+          lastWirePrefix: "",
+          toolCalls: {},
+        },
+      };
       this.sessions.set(cleanId, session);
     }
     return session;
+  }
+
+  private persistSessionMeta(session: SessionState): void {
+    if (!session.metaPath) return;
+    fs.mkdirSync(path.dirname(session.metaPath), { recursive: true });
+    fs.writeFileSync(session.metaPath, JSON.stringify({ syncedCount: session.syncedCount }), "utf8");
+  }
+
+  private recordUpstreamWire(session: SessionState, messagesPayload: unknown): void {
+    const wire = JSON.stringify(messagesPayload);
+    const bytes = Buffer.byteLength(wire, "utf8");
+    session.telemetry.upstreamCalls++;
+    session.telemetry.upstreamBytesSent += bytes;
+    if (session.telemetry.lastWirePrefix.length > 0) {
+      session.telemetry.lcpPrevBytes += Buffer.byteLength(session.telemetry.lastWirePrefix, "utf8");
+      session.telemetry.lcpMatchedBytes += lcpBytes(session.telemetry.lastWirePrefix, wire);
+    }
+    session.telemetry.lastWirePrefix = wire;
+  }
+
+  private formatSessionStats(session: SessionState) {
+    const eng = session.engine.stats();
+    const t = session.telemetry;
+    const prefixHitPct =
+      t.lcpPrevBytes > 0 ? Number(((t.lcpMatchedBytes / t.lcpPrevBytes) * 100).toFixed(1)) : 100;
+    const bytesSavedPct =
+      t.rawInputBytes > 0
+        ? Number((((t.rawInputBytes - t.upstreamBytesSent) / t.rawInputBytes) * 100).toFixed(1))
+        : 0;
+    return {
+      session: session.id,
+      syncedClientMessages: session.syncedCount,
+      requests: t.requests,
+      upstreamCalls: t.upstreamCalls,
+      rawInputBytes: t.rawInputBytes,
+      upstreamBytesSent: t.upstreamBytesSent,
+      bytesSavedPct,
+      prefixHitPct,
+      toolCalls: t.toolCalls,
+      engine: eng,
+    };
   }
 
   private async syncIncomingMessages(
     session: SessionState,
     messages: Array<{ role: string; content: unknown }>
   ): Promise<void> {
-    // Append only messages beyond what this session has already recorded.
-    // If a client starts a shorter thread on the same session ID, only append the newest turn.
+    // Append only client messages beyond syncedCount (tracked independently of auto-chunking splits).
+    // If a client starts a shorter thread on the same session ID, append only the newest turn.
     const startIdx = messages.length > session.syncedCount ? session.syncedCount : Math.max(0, messages.length - 1);
     for (let i = startIdx; i < messages.length; i++) {
       const m = messages[i]!;
@@ -128,6 +218,7 @@ export class InfiniteContextProxy {
       await session.engine.append(m.role, text);
     }
     session.syncedCount = Math.max(session.syncedCount, messages.length);
+    this.persistSessionMeta(session);
   }
 
   private async handleOpenAIChat(
@@ -147,6 +238,9 @@ export class InfiniteContextProxy {
     const session = this.getSession(sessionId);
 
     const incoming = body.messages ?? [];
+    session.telemetry.requests++;
+    session.telemetry.rawInputBytes += Buffer.byteLength(JSON.stringify(incoming), "utf8");
+
     const systemMsgs = incoming.filter((m) => m.role === "system" || m.role === "developer");
     const convoMsgs = incoming.filter((m) => m.role !== "system" && m.role !== "developer");
 
@@ -171,14 +265,17 @@ export class InfiniteContextProxy {
     ];
 
     if (isStreaming) {
+      this.recordUpstreamWire(session, workingMessages);
       const upstream = await fetch(`${this.openaiUpstream}/v1/chat/completions${search}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...body, messages: workingMessages, tools: mergedTools }),
       });
+      const snap = this.formatSessionStats(session);
       res.writeHead(upstream.status, {
         "content-type": upstream.headers.get("content-type") ?? "text/event-stream",
-        "x-icw-view-bytes": String(session.engine.stats().viewBytes),
+        "x-icw-view-bytes": String(snap.engine.viewBytes),
+        "x-icw-prefix-hit": String(snap.prefixHitPct),
       });
       if (upstream.body) {
         for await (const chunk of upstream.body) {
@@ -194,6 +291,7 @@ export class InfiniteContextProxy {
     let lastStatus = 200;
 
     for (let hop = 0; hop <= this.maxToolHops; hop++) {
+      this.recordUpstreamWire(session, workingMessages);
       const upstream = await fetch(`${this.openaiUpstream}/v1/chat/completions${search}`, {
         method: "POST",
         headers,
@@ -223,12 +321,15 @@ export class InfiniteContextProxy {
         if (assistantMsg?.content) {
           await session.engine.append("assistant", assistantMsg.content);
           session.syncedCount++;
+          this.persistSessionMeta(session);
         }
         break;
       }
 
       workingMessages.push(assistantMsg as Record<string, unknown>);
       for (const tc of internalCalls) {
+        session.telemetry.toolCalls[tc.function.name] =
+          (session.telemetry.toolCalls[tc.function.name] ?? 0) + 1;
         const result = handleContextToolCall(session.engine, tc.function.name, tc.function.arguments);
         workingMessages.push({
           role: "tool",
@@ -238,10 +339,12 @@ export class InfiniteContextProxy {
       }
     }
 
+    const snap = this.formatSessionStats(session);
     res.writeHead(lastStatus, {
       "content-type": "application/json",
-      "x-icw-view-bytes": String(session.engine.stats().viewBytes),
-      "x-icw-total-messages": String(session.engine.stats().totalMessages),
+      "x-icw-view-bytes": String(snap.engine.viewBytes),
+      "x-icw-total-messages": String(snap.engine.totalMessages),
+      "x-icw-prefix-hit": String(snap.prefixHitPct),
     });
     res.end(JSON.stringify(lastJson));
   }
@@ -262,7 +365,11 @@ export class InfiniteContextProxy {
     const sessionId = String(req.headers["x-icw-session"] ?? req.headers["x-claude-code-session-id"] ?? "default");
     const session = this.getSession(sessionId);
 
-    await this.syncIncomingMessages(session, body.messages ?? []);
+    const incoming = body.messages ?? [];
+    session.telemetry.requests++;
+    session.telemetry.rawInputBytes += Buffer.byteLength(JSON.stringify(incoming), "utf8");
+
+    await this.syncIncomingMessages(session, incoming);
 
     const viewBlock = session.engine.renderView();
     const isStreaming = Boolean(body.stream);
@@ -287,14 +394,17 @@ export class InfiniteContextProxy {
     ];
 
     if (isStreaming) {
+      this.recordUpstreamWire(session, workingMessages);
       const upstream = await fetch(`${this.anthropicUpstream}/v1/messages${search}`, {
         method: "POST",
         headers,
         body: JSON.stringify({ ...body, messages: workingMessages, tools: mergedTools }),
       });
+      const snap = this.formatSessionStats(session);
       res.writeHead(upstream.status, {
         "content-type": upstream.headers.get("content-type") ?? "text/event-stream",
-        "x-icw-view-bytes": String(session.engine.stats().viewBytes),
+        "x-icw-view-bytes": String(snap.engine.viewBytes),
+        "x-icw-prefix-hit": String(snap.prefixHitPct),
       });
       if (upstream.body) {
         for await (const chunk of upstream.body) {
@@ -309,6 +419,7 @@ export class InfiniteContextProxy {
     let lastStatus = 200;
 
     for (let hop = 0; hop <= this.maxToolHops; hop++) {
+      this.recordUpstreamWire(session, workingMessages);
       const upstream = await fetch(`${this.anthropicUpstream}/v1/messages${search}`, {
         method: "POST",
         headers,
@@ -336,6 +447,7 @@ export class InfiniteContextProxy {
         if (textOut) {
           await session.engine.append("assistant", textOut);
           session.syncedCount++;
+          this.persistSessionMeta(session);
         }
         break;
       }
@@ -343,18 +455,24 @@ export class InfiniteContextProxy {
       workingMessages.push({ role: "assistant", content: blocks });
       workingMessages.push({
         role: "user",
-        content: internalUses.map((tu) => ({
-          type: "tool_result",
-          tool_use_id: tu.id,
-          content: JSON.stringify(handleContextToolCall(session.engine, tu.name!, tu.input ?? {})),
-        })),
+        content: internalUses.map((tu) => {
+          session.telemetry.toolCalls[tu.name!] =
+            (session.telemetry.toolCalls[tu.name!] ?? 0) + 1;
+          return {
+            type: "tool_result",
+            tool_use_id: tu.id,
+            content: JSON.stringify(handleContextToolCall(session.engine, tu.name!, tu.input ?? {})),
+          };
+        }),
       });
     }
 
+    const snap = this.formatSessionStats(session);
     res.writeHead(lastStatus, {
       "content-type": "application/json",
-      "x-icw-view-bytes": String(session.engine.stats().viewBytes),
-      "x-icw-total-messages": String(session.engine.stats().totalMessages),
+      "x-icw-view-bytes": String(snap.engine.viewBytes),
+      "x-icw-total-messages": String(snap.engine.totalMessages),
+      "x-icw-prefix-hit": String(snap.prefixHitPct),
     });
     res.end(JSON.stringify(lastJson));
   }
@@ -370,6 +488,34 @@ export class InfiniteContextProxy {
             const stats = this.sessions.get(sessionId)?.engine.stats() ?? null;
             res.writeHead(200, { "content-type": "application/json" });
             res.end(JSON.stringify({ ok: true, sessions: this.sessions.size, stats }));
+            return;
+          }
+
+          if (req.method === "GET" && url.pathname === "/stats") {
+            const single = url.searchParams.get("session");
+            if (single) {
+              const s = this.sessions.get(single);
+              res.writeHead(s ? 200 : 404, { "content-type": "application/json" });
+              res.end(JSON.stringify(s ? this.formatSessionStats(s) : { error: `Unknown session: ${single}` }));
+              return;
+            }
+            const allSessions = Array.from(this.sessions.values()).map((s) => this.formatSessionStats(s));
+            const totals = allSessions.reduce(
+              (acc, s) => {
+                acc.requests += s.requests;
+                acc.upstreamCalls += s.upstreamCalls;
+                acc.rawInputBytes += s.rawInputBytes;
+                acc.upstreamBytesSent += s.upstreamBytesSent;
+                return acc;
+              },
+              { requests: 0, upstreamCalls: 0, rawInputBytes: 0, upstreamBytesSent: 0 }
+            );
+            const bytesSavedPct =
+              totals.rawInputBytes > 0
+                ? Number((((totals.rawInputBytes - totals.upstreamBytesSent) / totals.rawInputBytes) * 100).toFixed(1))
+                : 0;
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ sessions: allSessions.length, totals: { ...totals, bytesSavedPct }, detail: allSessions }));
             return;
           }
 

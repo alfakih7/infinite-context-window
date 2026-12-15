@@ -442,9 +442,15 @@ export class InfiniteContextEngine {
       return hits;
     }
 
+    const STOPWORDS = new Set([
+      "the", "is", "are", "was", "were", "be", "been", "to", "of", "in", "for",
+      "on", "at", "by", "an", "and", "or", "it", "as", "with", "from", "that",
+      "this", "our", "your", "what", "which", "where", "when", "who", "how",
+      "does", "did", "do", "has", "have", "had", "can", "could", "would", "should",
+    ]);
     const norm = (s: string) => (caseSensitive ? s : s.toLowerCase());
     const needle = norm(q);
-    const tokens = Array.from(
+    const rawTokens = Array.from(
       new Set(
         needle
           .split(/[^a-z0-9_.-]+/i)
@@ -452,6 +458,8 @@ export class InfiniteContextEngine {
           .filter((t) => t.length >= 2)
       )
     );
+    const meaningful = rawTokens.filter((t) => !STOPWORDS.has(t.toLowerCase()));
+    const tokens = meaningful.length > 0 ? meaningful : rawTokens;
 
     const scored: Array<{ msg: LogMessage; score: number; idx: number }> = [];
     for (let i = 0; i < all.length; i++) {
@@ -462,7 +470,12 @@ export class InfiniteContextEngine {
         scored.push({ msg, score: 1000 + tokens.length * 10, idx: exactIdx });
         continue;
       }
-      if (tokens.length <= 1) continue;
+      if (tokens.length === 0) continue;
+      if (tokens.length === 1) {
+        const pos = hay.indexOf(tokens[0]!);
+        if (pos !== -1) scored.push({ msg, score: 500, idx: pos });
+        continue;
+      }
       let matched = 0;
       let firstIdx = -1;
       for (const tok of tokens) {
@@ -498,6 +511,22 @@ export class InfiniteContextEngine {
 
   getRange(startId: number, count: number): LogMessage[] {
     return this.store.getRange(startId, count);
+  }
+
+  getAllMessages(): readonly LogMessage[] {
+    return this.store.getAllMessages();
+  }
+
+  exportMarkdown(): string {
+    const all = this.store.getAllMessages();
+    const lines = ["# Infinite Context Window — Session Export", ""];
+    for (const m of all) {
+      lines.push(`### #${m.id} (${m.role}) — ${m.timestamp}`);
+      lines.push("");
+      lines.push(m.content);
+      lines.push("");
+    }
+    return lines.join("\n");
   }
 
   stats(): EngineStats {
