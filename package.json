@@ -1,7 +1,7 @@
 {
   "name": "infinite-context-window",
   "version": "0.2.0",
-  "description": "Bounded-memory infinite context engine for AI agents \u2014 append-only log, prefix-stable sawtooth summary tree, exact expand & search, TypeScript SDK, and drop-in OpenAI/Anthropic HTTP proxy.",
+  "description": "Bounded-memory context engine for LLM agents with append-only storage, sawtooth batch compression, prefix-cache stability, and on-demand recall.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -26,24 +26,32 @@
   "files": [
     "dist",
     "README.md",
+    "ARCHITECTURE.md",
     "LICENSE"
   ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alfakih7/infinite-context-window.git"
+  },
+  "homepage": "https://github.com/alfakih7/infinite-context-window#readme",
+  "bugs": {
+    "url": "https://github.com/alfakih7/infinite-context-window/issues"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-dist/test/*.test.js",
     "demo": "npm run build && node dist/cli.js demo",
     "bench": "tsc -p tsconfig.test.json && node .test-dist/bench/benchmark.js",
-    "proxy": "npm run build && node dist/proxy/bin.js",
-    "eval:llm": "tsc -p tsconfig.test.json && node .test-dist/bench/llm-eval.js"
+    "proxy": "npm run build && node dist/proxy/bin.js"
   },
   "keywords": [
     "llm",
     "context-window",
-    "infinite-context",
     "agent-memory",
     "prompt-caching",
     "llm-proxy",
-    "ai-agents"
+    "ai-agents",
+    "typescript"
   ],
   "author": "alfakih7",
   "license": "MIT",
