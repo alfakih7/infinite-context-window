@@ -9,6 +9,8 @@ Bounded-memory context engine for long-running LLM agents. Ships as a **TypeScri
 
 Separates **permanent append-only storage** (`log.jsonl`) from a **prefix-stable active prompt view** (`64 KB–128 KB`) so prompts stay bounded without dropping history or invalidating KV prefix caches on every turn.
 
+![Infinite Context Window Architecture](assets/architecture.png)
+
 ---
 
 ## Architecture
@@ -24,13 +26,6 @@ flowchart LR
     V --> LLM["LLM Prompt\n<context_window>"]
     LLM -- "context_search / expand" --> L
     L -- "Ephemeral Raw Recall" --> LLM
-```
-
-```text
-Active view bytes
-128 KB ──┐        /│        /│        /│   ← single batch merge (1 planned cache reset)
-         │      /  │      /  │      /  │     top prefix stays byte-frozen between merges
- 64 KB ──┴────/────┴────/────┴────/────┴──
 ```
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for storage invariants, tree layout, and failure modes.
