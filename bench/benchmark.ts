@@ -72,9 +72,9 @@ async function runScaleBenchmark(totalMessages: number) {
       engine.search(`service-${targetId % 12} module_${targetId % 20}`, { limit: 5 });
       searchTimes.push(performance.now() - ts0);
 
-      const tz0 = performance.now();
+      const te0 = performance.now();
       engine.expand(targetId, 1);
-      expandTimes.push(performance.now() - tz0);
+      expandTimes.push(performance.now() - te0);
     }
 
     const tr0 = performance.now();
